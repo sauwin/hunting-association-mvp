@@ -12,6 +12,15 @@ sample/placeholder values until the association approves them.
 | `common/`        | Shared notification interface (`send(channel, recipient, template, context)`) | Student A |
 | `public_site/`   | Public pages, news/articles, regional representatives, volunteer and membership enquiries | Student B |
 
+## How it works
+
+The application is a single Django + PostgreSQL web platform split into modular apps so public content and private membership management stay cleanly separated:
+
+1. **Public acquisition & content (`public_site/`):** Visitors land on the homepage, read about the association and FAQs, browse published news articles by category, and look up active regional representatives. Editors manage all content through Django Admin without touching code — draft articles return `HTTP 404` to anonymous visitors and are only previewable by authenticated staff/editors.
+2. **Enquiries & handoff (`public_site/` → `accounts/` & `membership/`):** Visitors who are not ready to register can submit a volunteer application (`/volunteer/`) or a pre-registration membership enquiry (`/membership-interest/`). Both forms require explicit GDPR consent, validate input server-side, include a hidden honeypot field against spam, and store submissions privately for staff review. When ready to join, visitors follow a single configurable CTA (`MEMBERSHIP_REGISTER_URL`, defaulting to `/membership/apply/`) directly into the real registration and membership flow without duplicating user accounts.
+3. **Membership lifecycle & back office (`accounts/` & `membership/`):** Registered users calculate indicative fees, submit membership applications with versioned consent and frozen fee quotes, view their digital member card, and export their personal data as JSON. Secretariat staff review applications, manage member status transitions, record manual payments, and export CSV reports behind server-side role checks (`@role_required`).
+4. **SEO, accessibility & reproducibility:** The public site serves `/robots.txt`, a dynamic `/sitemap.xml` (excluding drafts), Open Graph sharing metadata, keyboard skip-to-content navigation, and synthetic demo data loaded automatically on startup via Docker Compose.
+
 ## Quick start
 
 **Prerequisites:** Git and Docker with Compose **v2.24 or newer**
@@ -68,6 +77,7 @@ the username you chose.
 | `/membership/my-application/`, `/membership/my-card/`, `/membership/export-data/` | Own status, digital card, JSON export of own data | the member |
 | `/membership/backoffice/` | Searchable member list, approvals, manual payments, CSV export | secretariat, admin |
 | `/membership/api/eligibility/` | Eligibility JSON API for the public site | signed-in users (see `docs/contracts.md`) |
+| `/volunteer/`, `/membership-interest/`, `/robots.txt`, `/sitemap.xml` | Volunteer & membership interest forms, SEO endpoints | everyone |
 | `/admin/` | Django admin (content and data maintenance) | staff users |
 
 ## Everyday commands
@@ -136,6 +146,10 @@ docker compose exec web python manage.py test
 | [`docs/content-model.md`](docs/content-model.md) | Public-site content model |
 | [`docs/wireframes.md`](docs/wireframes.md) | Public-site user flow and wireframes |
 | [`docs/adr/`](docs/adr/) | Architecture decision records |
+| [`docs/manual-test-checklist.md`](docs/manual-test-checklist.md) | End-to-end manual verification checklist |
+| [`docs/security-and-gdpr-checklist.md`](docs/security-and-gdpr-checklist.md) | OWASP Top 10 and GDPR compliance checklist |
+| [`docs/handover-and-operations.md`](docs/handover-and-operations.md) | Editor guide, deployment, PostgreSQL backup/restore, and library licences |
+| [`docs/demo-script.md`](docs/demo-script.md) | 5-minute MVP demo walkthrough script |
 | [`docs/ai-log.md`](docs/ai-log.md) | Log of AI-assisted work sessions |
 
 ## Security notes for developers

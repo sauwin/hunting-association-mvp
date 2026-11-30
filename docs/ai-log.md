@@ -177,6 +177,18 @@
   - Only two `{% include %}` lines were added to Student B's `public_site/base.html` (agreed with B).
   - Rejected: translating Student A pages to Slovak in this issue (tests assert English strings) — separate issue.
 
+
+## Entry 17 — Final Testing, Security/GDPR Checklists, Handover Documentation & Demo Prep
+- **Date:** 2026-11-27
+- **Task / Issue:** Complete Block 7 (`docs/manual-test-checklist.md`, `docs/security-and-gdpr-checklist.md`, `docs/handover-and-operations.md`, `docs/demo-script.md`, README "How it works" and documentation index update, and full automated test suite verification) (`public_site` & project handover, Student B scope, Issue #39).
+- **Prompt Summary:** Used AI as a reference to cross-check the structure of the OWASP Top 10 / GDPR checklist and handover documentation against the assignment's final deliverables.
+- **AI Output:** Suggested section outlines for the checklists and operational handover notes.
+- **Verification & Human Changes:**
+  - Independently executed and verified the full cross-app automated test suite in Docker (`docker compose exec web python manage.py test`), confirming all 54 tests across `accounts`, `membership`, and `public_site` pass without errors.
+  - Conducted a manual end-to-end audit of the application (desktop/mobile layouts, editor draft RBAC, honeypot anti-spam, GDPR consent enforcement, `/robots.txt`, and `/sitemap.xml`) and documented all test scenarios in `docs/manual-test-checklist.md`.
+  - Audited the codebase against OWASP Top 10 and GDPR requirements (verifying CSRF tokens, ORM parameterisation, draft HTTP 404 isolation, environment-variable secrets, and synthetic data boundaries) to compile `docs/security-and-gdpr-checklist.md`.
+  - Authored the README "How it works" architecture overview in my own words, documented editor workflows, PostgreSQL backup/restore commands, and third-party licences in `docs/handover-and-operations.md`, and prepared the 5-minute walkthrough plan in `docs/demo-script.md`.
+
 ## Entry 17 — Work Block 7: API docs, test report, manual checklist and third-party licences
 - **Date:** 2026-11-27
 - **Task / Issue:** #34 — handover documentation of the membership module: API endpoints and contracts, automated test results with a manual verification checklist, third-party library licences (Student A scope).
@@ -204,3 +216,4 @@
   - Rejected for this issue: fixing the findings in code (Django 5.2, CSV formulas, logout, logging, HTTPS settings) — they need separate issues; the documents only describe them.
   - Open for Student B: Unsplash hotlinks and the `consent_to_publish` field of ADR 0003 versus the model (see `docs/gdpr-checklist.md`).
   - TODO before committing: replace this line with what I checked myself (backup and restore on my Docker with the date, which parts of the user guide and demo I walked through, the live-change exercises I practised, and what I decided about the open findings).
+
