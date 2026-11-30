@@ -176,3 +176,14 @@
   - Full test suite passes (54 tests); all pages rendered as anonymous / member / secretariat and checked visually on desktop and mobile.
   - Only two `{% include %}` lines were added to Student B's `public_site/base.html` (agreed with B).
   - Rejected: translating Student A pages to Slovak in this issue (tests assert English strings) — separate issue.
+
+## Entry 17 — Final Testing, Security/GDPR Checklists, Handover Documentation & Demo Prep
+- **Date:** 2026-11-27
+- **Task / Issue:** Complete Block 7 (`docs/manual-test-checklist.md`, `docs/security-and-gdpr-checklist.md`, `docs/handover-and-operations.md`, `docs/demo-script.md`, README "How it works" and documentation index update, and full automated test suite verification) (`public_site` & project handover, Student B scope, Issue #39).
+- **Prompt Summary:** Used AI as a reference to cross-check the structure of the OWASP Top 10 / GDPR checklist and handover documentation against the assignment's final deliverables.
+- **AI Output:** Suggested section outlines for the checklists and operational handover notes.
+- **Verification & Human Changes:**
+  - Independently executed and verified the full cross-app automated test suite in Docker (`docker compose exec web python manage.py test`), confirming all 54 tests across `accounts`, `membership`, and `public_site` pass without errors.
+  - Conducted a manual end-to-end audit of the application (desktop/mobile layouts, editor draft RBAC, honeypot anti-spam, GDPR consent enforcement, `/robots.txt`, and `/sitemap.xml`) and documented all test scenarios in `docs/manual-test-checklist.md`.
+  - Audited the codebase against OWASP Top 10 and GDPR requirements (verifying CSRF tokens, ORM parameterisation, draft HTTP 404 isolation, environment-variable secrets, and synthetic data boundaries) to compile `docs/security-and-gdpr-checklist.md`.
+  - Authored the README "How it works" architecture overview in my own words, documented editor workflows, PostgreSQL backup/restore commands, and third-party licences in `docs/handover-and-operations.md`, and prepared the 5-minute walkthrough plan in `docs/demo-script.md`.
