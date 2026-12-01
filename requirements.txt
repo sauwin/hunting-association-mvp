@@ -1,0 +1,7 @@
+# Python dependencies of the web container (installed by the Dockerfile).
+# Version ranges match THIRD_PARTY_LICENSES.md; re-check licences there after changing a range.
+Django>=5.0,<5.2
+psycopg2-binary>=2.9,<3.0
+python-dotenv>=1.0,<2.0
+pytest>=8.0,<9.0
+pytest-django>=4.8,<5.0
