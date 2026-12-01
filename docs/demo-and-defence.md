@@ -17,7 +17,7 @@ Contents: [1. Preparation](#1-preparation) · [2. The 5-minute demo](#2-the-5-mi
 docker compose down -v
 docker compose up --build -d
 docker compose exec web python manage.py createsuperuser      # username: admin1
-docker compose exec web python manage.py test                 # expect: Ran 54 tests ... OK
+docker compose exec web python manage.py test                 # expect: Ran 63 tests ... OK
 ```
 
 ### Windows and data to prepare
@@ -31,6 +31,11 @@ docker compose exec web python manage.py test                 # expect: Ran 54 t
 | Open in tabs | `docs/api.md`, `docs/adr/0004-fee-versioning-and-frozen-quotes.md`, the repository on the files you will show |
 
 Do not use real names, e-mail addresses or documents anywhere in the demo or the video.
+
+With `DEMO_ACCOUNT_PASSWORD` set in `.env`, the seed also creates `secretariat.demo` and four members in different states
+(`member.active`, `member.expiring`, `member.applicant`, `member.expired`; see README). They fill the back-office list
+and let you show a 403 for a member or the renewal reminder for `member.expiring` without preparing data by hand. The
+live demo below still registers `member.demo`, because registering and applying is the main flow to show.
 
 ### Fall-backs
 
@@ -52,10 +57,10 @@ The same script serves the live demo and the video. Times are cumulative.
 | 1:00 | `/accounts/register/`, register `member.demo`; then `/membership/apply/`, paste the values, tick consent, submit | "Registration always creates a member. The application stores the profile, an explicit versioned consent and a frozen fee quote." |
 | 1:45 | On *My membership*: point at status Applicant, quote #1 (85.00 EUR, tariff `2026-v1-sample`), consent version | "The quote is a copy of the amounts with the tariff version. The member number appears only after approval." |
 | 2:00 | Window B: `/admin/membership/feerule/`, change the hunter fee 60 → 65, save; back in window A press *Update Application / Generate New Quote* and submit | "I changed the rule. The old quote is untouched; the new quote uses 65. That is the frozen-quote acceptance criterion." |
-| 2:40 | Window B: `/membership/backoffice/` → *Manage* `member.demo`: status *Active*, valid `2026-01-01` to `2026-12-31`, save. Record a payment: status Paid, the amount is pre-filled from the latest quote (90.00 EUR), reference `REF-1` | "Secretariat approves and sets validity. The system issues the member number and writes the status history with my name. Payments are recorded manually with an audit trail; there is no payment gateway." |
+| 2:40 | Window B: `/membership/backoffice/` → *Manage* `member.demo`: status *Active*, valid `2026-01-01` to `2026-12-31`, save. Record a payment: status Paid, the amount is pre-filled from the latest quote (90.00 EUR), reference `REF-1` | "Secretariat approves and sets validity. The system issues the member number and writes the status history with my name. Payments are recorded manually; every status change goes into the payment status history. There is no payment gateway." |
 | 3:30 | *View Digital Card*, then back to the directory and *Export Filtered CSV* | "The card shows only four fields. The CSV contains exactly what the filter shows." |
 | 4:00 | Window A (signed in as the member): `/membership/api/eligibility/?user=member.demo&date=2026-06-15`, then `date=2027-02-01`. Terminal: `docker compose exec web python manage.py send_renewal_reminders --days 60 --date 2026-12-01 --dry-run` | "This is the contract for Student B: active, licenceValid, insuranceValid, validUntil for a date. After the membership ends, `active` and `insuranceValid` are false. The reminder job runs as a command; the dry run shows who would be reminded." |
-| 4:30 | Window A, same member: `/membership/backoffice/` shows 403; *Download my data (JSON)*; terminal: `docker compose exec web python manage.py test` (show the last lines) | "Members cannot open staff pages, the check is on the server. Members can export their own data. 54 automated tests pass." |
+| 4:30 | Window A, same member: `/membership/backoffice/` shows 403; *Download my data (JSON)*; terminal: `docker compose exec web python manage.py test` (show the last lines) | "Members cannot open staff pages, the check is on the server. Members can export their own data. 63 automated tests pass." |
 | 5:00 | stop | |
 
 **Cut list if you run over:** drop the fee-rule change (2:00) first, then the reminder command, then the CSV.
@@ -72,7 +77,7 @@ say one limitation. All paths are under `src/`.
 | **Authentication and permissions** | `accounts/models.py` (roles, `can_manage_members`), `accounts/permissions.py` (`role_required`, `RoleRequiredMixin`), `accounts/views.py` (`login_view` and the rate limit, `register_view`), `accounts/forms.py`, `config/settings.py` (middleware, password validators) | anonymous users are redirected (302), wrong role gets 403; superuser and admin pass every check; registration cannot set a role; the rate-limit key is a hash of client IP and identifier, 5 failures per 300 s, then HTTP 429; the object-level check in `member_card_view`. Limitation: the counter is in process memory | `RoleAndPermissionTests`, `test_login_rate_limiting_blocks_brute_force`, `test_member_cannot_access_another_members_card_but_secretariat_can`; ADR 0002 and 0005; OWASP checklist |
 | **Personal data handling** | `membership/models.py` (`ConsentRecord`), `membership/services.py` (`DEFAULT_CONSENT_TEXT`, `DEFAULT_CONSENT_VERSION`, `DELETION_REQUEST_PROCEDURE_TEXT`), `membership/views.py` (`export_my_data`), `membership/forms.py` | what is stored and why (minimisation); how consent is versioned and keeps the exact text; what the export contains; why deletion is a manual procedure and why deleting a user in the admin cascades to payments. No compliance claim: the wording is placeholder | `test_export_my_data_returns_gdpr_json_bundle`, `test_member_profile_default_lifecycle_and_versioned_consent`; GDPR checklist; `membership-model.md` |
 | **Eligibility logic and the contract with B** | `membership/services.py` (`check_eligibility`, `_resolve_member_profile`), `membership/views.py` (`eligibility_api_view`), `docs/contracts.md` | `active` needs status *Active*, a `valid_until` and the date inside the validity window; licence and insurance are checked independently with `>= date`; unknown identifiers give four "false/null" values with status 200; who may query whom (401/403); the same function is used in-process and over HTTP. Contract changes need both students and the supervisor | `EligibilityContractTests` (3 tests); ADR 0007; `docs/api.md` |
-| **Lifecycle, payments and back office** | `membership/services.py` (`transition_member_status`, `generate_member_number`), `membership/views.py` (`backoffice_member_list`, `backoffice_member_detail`, `backoffice_update_payment_status`, `backoffice_quick_add_member`, `backoffice_export_csv`) | status change plus history in one transaction; member number `HA-<year>-<id>`; the `action` field that selects the status or payment form; manual payment statuses and who recorded them; search, filters and pagination (10 per page); CSV of the filtered list. Limitation: a payment status change overwrites the previous value | `SecretariatBackOfficeTests` (5), `MembershipLifecycleAndCardTests` (3) |
+| **Lifecycle, payments and back office** | `membership/services.py` (`transition_member_status`, `generate_member_number`), `membership/views.py` (`backoffice_member_list`, `backoffice_member_detail`, `backoffice_update_payment_status`, `backoffice_quick_add_member`, `backoffice_export_csv`) | status change plus history in one transaction; member number `HA-<year>-<id>`; the `action` field that selects the status or payment form; manual payment statuses and who recorded them; search, filters and pagination (10 per page); CSV of the filtered list. Payment statuses go through `record_manual_payment` / `change_payment_status` (services), which append to `PaymentStatusHistory`; *Active* needs a future valid-until date; the *Verified Membership Data* form (ADR 0008) | `SecretariatBackOfficeTests` (9), `MembershipLifecycleAndCardTests` (4) |
 | **Notification stub and renewal reminders** | `common/notifications.py` (`send`, `render_notification`), `membership/management/commands/send_renewal_reminders.py` | the shared `send(channel, recipient, template, context)` interface that B also uses; the reminder window (`--days`, `--date`, `--dry-run`); console e-mail backend. Limitation: no memory of reminders already sent | `NotificationStubAndRenewalCommandTests` (2); ADR 0007 |
 | **Reproducible setup** | `Dockerfile`, `docker-compose.yml`, `docker/entrypoint.sh`, `.env.example`, `config/settings.py` | what happens at container start (wait for DB, migrate, optional seed); why secrets come from the environment; what is dev-only (runserver, `DEBUG`) | `MigrationDriftTests`; README; deployment guide |
 
@@ -136,13 +141,16 @@ Re-tell these in your own words and know where the code or the document is.
 | Why does an unknown member get `200` with all false? | Answering 404 would reveal which identifiers exist; the contract with B stays simple (ADR 0007). |
 | Why the Django admin and a separate back office? | The back office has the secretariat workflows with role checks; the admin is for maintenance such as fee rules. |
 | Why manual payments? | Assignment A defers payment gateways and reconciliation; manual status records with the acting user are the MVP. |
-| What would you do with 50 more hours? | The open actions in the OWASP checklist: Django 5.2, production settings and HTTPS, security logging, e-mail verification, a complete payment history, retention and erasure support. |
+| Why a separate payment history table? | `PaymentRecord` keeps only the current status. Each recorded payment and each status change adds a row to `PaymentStatusHistory` (who, when, old → new), so nothing is overwritten; the rows are read-only in the admin (ADR 0008). |
+| Why can members not change their licence dates after approval? | `check_eligibility()` trusts those dates and Student B uses the answer. After approval the fields are *disabled* in the form, so Django ignores what the browser sends; the secretariat updates them in the back office (ADR 0008). |
+| Why must *Active* have a valid-until date? | Without it the back office would show an active member while the eligibility check says `active: false`. Forms show an error; `transition_member_status()` also refuses it for every other caller. |
+| What would you do with 50 more hours? | The open actions in the OWASP checklist: Django 5.2, production settings and HTTPS, security logging, e-mail verification, a field-level audit of the verified member data, retention and erasure support. |
 
 ## 6. Final checklist
 
 **Before the defence**
 
-- [ ] Clean clone, `docker compose up --build` works in under 15 minutes; tests show 54 OK
+- [ ] Clean clone, `docker compose up --build` works in under 15 minutes; tests show 63 OK
 - [ ] Demo accounts and tabs ready (section 1); the video of the 5-minute demo exists
 - [ ] Handover set is complete: README, `docs/api.md`, `docs/test-report.md`, `docs/manual-test-checklist.md`, `docs/user-guide.md`, `docs/deployment-and-backup.md`, `docs/owasp-checklist.md`, `docs/gdpr-checklist.md`, `docs/ai-log.md`, ADRs, `THIRD_PARTY_LICENSES.md`
 - [ ] I have walked through the manual checklist at least once and written the date in its sign-off block
@@ -150,7 +158,7 @@ Re-tell these in your own words and know where the code or the document is.
 
 **Numbers to know without looking**
 
-54 automated tests (32 in Student A's scope) · 94 % coverage · 12 endpoints · statuses applicant / active / expired /
+63 automated tests (41 in Student A's scope) · 95 % coverage · 12 endpoints · statuses applicant / active / expired /
 suspended · payment statuses pending / paid / overdue / cancelled · sample fees 60 / 35 / +25 / −15 EUR · member number
 `HA-<year>-<id>` · login limit 5 failures per 300 s · 10 members per page.
 

@@ -24,7 +24,7 @@ MVP, **not** a penetration test and not a production security sign-off (both are
 | A05 | Injection | **Partial** | ORM and auto-escaping everywhere; CSV export does not neutralise spreadsheet formulas |
 | A06 | Insecure Design | **Partial** | frozen quotes, consent versions, data minimisation by design; no e-mail verification, no registration throttling |
 | A07 | Authentication Failures | **Partial** | hashing, validators, rate-limited login; no MFA (deferred) and in-memory rate-limit counter |
-| A08 | Software or Data Integrity Failures | **Partial** | migrations checked by a test; CDN script without integrity check, admins can edit audit rows |
+| A08 | Software or Data Integrity Failures | **Partial** | migrations checked by a test; append-only, read-only status and payment histories; CDN script without integrity check, consent and payment rows still editable in the admin |
 | A09 | Security Logging & Alerting Failures | **Open** | business audit trail exists; security events are not logged or alerted |
 | A10 | Mishandling of Exceptional Conditions | **Partial** | validation and JSON errors handled, transactions used; default error pages, no central handling |
 
@@ -107,7 +107,8 @@ The assignment's minimum security baseline is covered as follows:
 | Control | Evidence | Status |
 |---------|----------|--------|
 | Data minimisation: the application form collects only fields the MVP uses; the member card shows four fields; the eligibility API returns four flags and gives the same answer for unknown and non-member identifiers | `docs/membership-model.md`, `docs/contracts.md`, test `test_member_card_displays_only_mvp_fields_and_supports_download` | Done |
-| Integrity by design: fee quotes are frozen copies with the rule version, fee rules referenced by quotes cannot be deleted (`PROTECT`), consent is stored with a version and the exact text, status changes and payments carry the acting staff user | ADR 0004, ADR 0006; tests `test_changing_fee_rule_does_not_overwrite_existing_frozen_quotes`, `test_member_profile_default_lifecycle_and_versioned_consent` | Done |
+| Integrity by design: fee quotes are frozen copies with the rule version, fee rules referenced by quotes cannot be deleted (`PROTECT`), consent is stored with a version and the exact text, status changes and payments carry the acting staff user | ADR 0006; tests `test_changing_fee_rule_does_not_overwrite_existing_frozen_quotes`, `test_member_profile_default_lifecycle_and_versioned_consent` | Done |
+| Data the eligibility check trusts (category, licence number, licence and insurance dates) is locked for the member after approval and changed only by the secretariat; *Active* requires a valid-until date that is not in the past, so the back office and the eligibility API cannot disagree (2026-12-01, ADR 0008) | `MembershipApplicationForm.STAFF_VERIFIED_FIELDS`, `VerifiedMemberDataForm`, `validate_active_validity`, `transition_member_status`; tests `test_staff_verified_fields_are_locked_after_approval`, `test_activation_without_or_with_past_valid_until_is_rejected` | Done |
 | Payments are manual records; no payment gateway, so no payment-fraud surface | assignment scope | Done |
 | No e-mail verification: anyone can register with an address they do not control (the assignment asks for it "where practical") | `RegistrationForm` | Open |
 | No throttling on registration, password reset or the public enquiry forms (the enquiry forms have a honeypot field only) | `accounts/views.py`, `public_site/forms.py` | Open |
@@ -134,15 +135,15 @@ The assignment's minimum security baseline is covered as follows:
 |---------|----------|--------|
 | Schema changes only through versioned migrations; a test fails when models and migrations drift apart | `common/tests.py` `MigrationDriftTests` | Done |
 | Session data uses Django's JSON serializer; no `pickle` in the code | grep | Done |
-| Fee quotes and the status history are never edited by the application, only appended. Payment rows are different: a status change updates the row in place (status, date and `recorded_by`), so only the last change is kept, not the full history | `membership/services.py`, `backoffice_update_payment_status` | Partial: add a payment history table or log entries to make the payment audit trail complete |
-| The Django admin lets an administrator edit or delete status-history, consent and payment rows, so the audit trail is not tamper-proof against administrators | `membership/admin.py` | Open: make those admin models read-only for production |
+| Fee quotes and the status history are never edited by the application, only appended. Payment statuses are appended too: every recorded payment and every status change adds a `PaymentStatusHistory` row (old → new status, user, time), also when the change is made in the Django admin (updated 2026-12-01, ADR 0008) | `membership/services.py` (`record_manual_payment`, `change_payment_status`), `PaymentRecordAdmin.save_model`; tests `test_payment_status_changes_are_kept_in_audit_trail`, `test_admin_payment_change_is_audited_and_history_is_read_only` | Done |
+| Status history and payment status history are read-only in the Django admin (no add, no change; delete only for superusers, for erasure cases). Consent and payment rows can still be edited by an administrator; payment *status* edits are recorded in the history, other fields only through `updated_at` | `membership/admin.py` (`ReadOnlyAuditAdmin`) | Partial: make consent rows read-only and log other payment field changes for production |
 | The Tailwind script is fetched from a CDN with no integrity check; no CI pipeline runs the tests on every push | `base.html`; repository | Open |
 
 ### A09 Security Logging & Alerting Failures: Open
 
 | Control | Evidence | Status |
 |---------|----------|--------|
-| Business audit trail: status history with the acting user, payments with the last acting user (`recorded_by`) and `updated_at`, consent records with timestamps, Django admin log | models, `django_admin_log` | Done |
+| Business audit trail: status history and payment status history with the acting user, consent records with timestamps, Django admin log | models, `django_admin_log` | Done |
 | Public enquiries are logged by id, type and region only, without personal data | `public_site/views.py` | Done |
 | Failed sign-ins, rate-limit hits, 403 responses and data exports (CSV, JSON) are not logged; there is no `LOGGING` configuration, no log retention rule and no alerting | `src/config/settings.py` | Open |
 | The notification log line contains the recipient e-mail address (personal data in a log); it is hidden by Django's default logging but appears as soon as INFO logging is configured | `common/notifications.py` | Open: mask or drop before real data is used |

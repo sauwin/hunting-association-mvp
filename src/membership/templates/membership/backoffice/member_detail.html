@@ -95,11 +95,29 @@
             <button type="submit" class="inline-flex items-center justify-center rounded-md bg-forest-700 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-forest-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2">Record Payment</button>
         </form>
     </div>
+
+    <div class="bg-white rounded-2xl border border-stone-200 shadow-sm p-6 sm:p-8">
+        <h2 class="text-xl font-bold text-stone-900 mb-1">Verified Membership Data</h2>
+        <p class="text-sm text-stone-500 mb-4">Category, licence and insurance validity used by the eligibility check. Members cannot change these after approval.</p>
+        <form method="post" action="{% url 'membership:backoffice_member_detail' profile.pk %}" novalidate class="space-y-5">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="update_member_data">
+            {% if member_data_form.non_field_errors %}
+            <div class="rounded-lg bg-red-50 border border-red-200 p-4 text-sm text-red-700" role="alert">
+                {% for error in member_data_form.non_field_errors %}<p>{{ error }}</p>{% endfor %}
+            </div>
+            {% endif %}
+            {% for field in member_data_form %}
+                {% include "common/_form_field.html" with field=field %}
+            {% endfor %}
+            <button type="submit" class="inline-flex items-center justify-center rounded-md bg-forest-700 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-forest-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2">Save Verified Data</button>
+        </form>
+    </div>
 </div>
 
-<!-- Payment audit trail -->
+<!-- Payments (current status of each manual payment) -->
 <div class="bg-white rounded-2xl border border-stone-200 shadow-sm p-6 sm:p-8 mb-8">
-    <h2 class="text-xl font-bold text-stone-900 mb-4">Payment Audit Trail</h2>
+    <h2 class="text-xl font-bold text-stone-900 mb-4">Payments</h2>
     {% if payments %}
     <div class="overflow-x-auto">
         <table class="min-w-full text-sm">
@@ -143,6 +161,40 @@
     </div>
     {% else %}
     <p class="text-stone-600">No payments recorded for this member yet.</p>
+    {% endif %}
+</div>
+
+<!-- Payment status history (append-only audit trail) -->
+<div class="bg-white rounded-2xl border border-stone-200 shadow-sm p-6 sm:p-8 mb-8">
+    <h2 class="text-xl font-bold text-stone-900 mb-1">Payment Status History</h2>
+    <p class="text-sm text-stone-500 mb-4">Audit trail: every recorded payment and every status change, newest first. Entries cannot be edited.</p>
+    {% if payment_history %}
+    <div class="overflow-x-auto">
+        <table class="min-w-full text-sm">
+            <thead class="bg-stone-50 text-left text-xs font-semibold uppercase tracking-wider text-stone-600">
+                <tr>
+                    <th class="px-3 py-2.5">Date</th>
+                    <th class="px-3 py-2.5">Payment</th>
+                    <th class="px-3 py-2.5">Transition</th>
+                    <th class="px-3 py-2.5">Changed By</th>
+                    <th class="px-3 py-2.5">Note</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-stone-200">
+                {% for entry in payment_history %}
+                <tr>
+                    <td class="px-3 py-2.5 align-top whitespace-nowrap">{{ entry.changed_at|date:"Y-m-d H:i" }}</td>
+                    <td class="px-3 py-2.5 align-top">#{{ entry.payment.pk }} ({{ entry.payment.amount }} {{ entry.payment.currency }})</td>
+                    <td class="px-3 py-2.5 align-top"><span class="font-mono text-xs">{{ entry.previous_status|default:"none" }}</span> → <strong>{{ entry.new_status }}</strong></td>
+                    <td class="px-3 py-2.5 align-top">{{ entry.changed_by.username|default:"—" }}</td>
+                    <td class="px-3 py-2.5 align-top">{{ entry.note|default:"—" }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="text-stone-600">No payment status changes recorded yet.</p>
     {% endif %}
 </div>
 

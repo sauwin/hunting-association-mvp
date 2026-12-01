@@ -1,13 +1,16 @@
 import csv
 import json
+import os
 from datetime import date
 from decimal import Decimal
 from io import StringIO
+from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.management import call_command
 from django.test import TestCase
+from django.utils import timezone
 from django.urls import reverse
 
 from common.notifications import send as send_notification
@@ -24,8 +27,10 @@ from .services import (
     DEFAULT_CONSENT_TEXT,
     DEFAULT_CONSENT_VERSION,
     calculate_fee_breakdown,
+    change_payment_status,
     check_eligibility,
     create_frozen_fee_quote,
+    record_manual_payment,
     transition_member_status,
 )
 
@@ -69,6 +74,53 @@ class MembershipModelsAndFeeCalculatorTests(TestCase):
         self.assertTrue(seeded_rule.is_placeholder)
         self.assertEqual(seeded_rule.base_fee_hunter, Decimal("60.00"))
         self.assertIn("Created sample fee rule", out.getvalue())
+
+    def test_seed_keeps_an_edited_fee_rule(self):
+        # Every container start runs the seed; it must not undo fee edits made in the admin.
+        self.rule.base_fee_hunter = Decimal("70.00")
+        self.rule.save()
+        out = StringIO()
+        with mock.patch.dict(os.environ, {"DEMO_ACCOUNT_PASSWORD": ""}):
+            call_command("seed_membership_demo", stdout=out)
+
+        self.rule.refresh_from_db()
+        self.assertEqual(self.rule.base_fee_hunter, Decimal("70.00"))
+        self.assertIn("already exists - left unchanged", out.getvalue())
+        self.assertIn("skipping demo accounts", out.getvalue())
+        self.assertFalse(User.objects.filter(username="secretariat.demo").exists())
+
+    def test_seed_creates_demo_accounts_once_when_password_given(self):
+        call_command("seed_membership_demo", demo_password="Demo-Test-2026!", stdout=StringIO())
+        call_command("seed_membership_demo", demo_password="Demo-Test-2026!", stdout=StringIO())
+
+        secretariat = User.objects.get(username="secretariat.demo")
+        self.assertEqual(secretariat.role, User.Role.SECRETARIAT)
+        self.assertTrue(self.client.login(username="member.active", password="Demo-Test-2026!"))
+
+        statuses = dict(
+            MemberProfile.objects.filter(user__username__startswith="member.").values_list(
+                "user__username", "status"
+            )
+        )
+        self.assertEqual(
+            statuses,
+            {
+                "member.active": MemberProfile.Status.ACTIVE,
+                "member.expiring": MemberProfile.Status.ACTIVE,
+                "member.applicant": MemberProfile.Status.APPLICANT,
+                "member.expired": MemberProfile.Status.EXPIRED,
+            },
+        )
+        # Running the seed twice created nothing twice.
+        self.assertEqual(PaymentRecord.objects.filter(reference__startswith="DEMO-").count(), 4)
+        self.assertTrue(check_eligibility("member.active")["active"])
+        self.assertFalse(check_eligibility("member.expired")["active"])
+        expired = MemberProfile.objects.get(user__username="member.expired")
+        self.assertEqual(
+            list(expired.status_history.order_by("changed_at", "pk").values_list("new_status", flat=True)),
+            ["applicant", "active", "expired"],
+        )
+        self.assertLess(expired.valid_until, timezone.localdate())
 
     def test_calculate_fee_breakdown_with_addons_and_discounts(self):
         hunter_breakdown = calculate_fee_breakdown(
@@ -239,6 +291,82 @@ class MembershipApplicationAndExportViewsTests(TestCase):
         self.assertEqual(quote.total_amount, Decimal("85.00"))
         self.assertEqual(quote.rule_version_snapshot, "2026-v1-sample")
 
+        # The applicant gets an "application received" e-mail (console backend in the demo).
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ["web_applicant@example.test"])
+        self.assertIn("85.00 EUR", mail.outbox[0].body)
+
+    def test_application_saved_even_if_notification_fails(self):
+        self.client.force_login(self.user)
+        application = {
+            "first_name": "Jan",
+            "last_name": "Novak",
+            "member_type": MemberProfile.MemberType.NON_HUNTER,
+            "phone": "+421900333444",
+            "street_address": "Hlavna 5",
+            "city": "Nitra",
+            "postal_code": "94901",
+            "consent_accepted": "on",
+        }
+        with mock.patch(
+            "membership.views.notifications.send", side_effect=OSError("SMTP down")
+        ), self.assertLogs("membership.views", level="ERROR"):
+            response = self.client.post(reverse("membership:apply"), application)
+        self.assertRedirects(response, reverse("membership:application_overview"))
+        self.assertTrue(MemberProfile.objects.filter(user=self.user).exists())
+
+        # Updating an existing application does not send the confirmation again.
+        self.client.post(reverse("membership:apply"), dict(application, city="Trnava"))
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_staff_verified_fields_are_locked_after_approval(self):
+        profile = MemberProfile.objects.create(
+            user=self.user,
+            member_type=MemberProfile.MemberType.HUNTER,
+            phone="+421900333444",
+            street_address="Hlavna 5",
+            city="Nitra",
+            postal_code="94901",
+            hunting_licence_number="SK-NR-2026-001",
+            licence_valid_until=date(2027, 1, 31),
+            insurance_valid_until=date(2027, 1, 31),
+        )
+        transition_member_status(
+            member=profile,
+            new_status=MemberProfile.Status.ACTIVE,
+            valid_until=date(2027, 12, 31),
+        )
+        self.client.force_login(self.user)
+        self.assertTrue(
+            self.client.get(reverse("membership:apply")).context["form"].is_locked
+        )
+
+        # The member tries to extend their own licence/insurance and change category.
+        response = self.client.post(
+            reverse("membership:apply"),
+            {
+                "first_name": "Jan",
+                "last_name": "Novak",
+                "member_type": MemberProfile.MemberType.NON_HUNTER,
+                "phone": "+421900999000",
+                "street_address": "Hlavna 5",
+                "city": "Nitra",
+                "postal_code": "94901",
+                "hunting_licence_number": "FAKE-123",
+                "licence_valid_until": "2099-12-31",
+                "insurance_valid_until": "2099-12-31",
+                "consent_accepted": "on",
+            },
+        )
+        self.assertRedirects(response, reverse("membership:application_overview"))
+
+        profile.refresh_from_db()
+        self.assertEqual(profile.phone, "+421900999000")  # contact data stays editable
+        self.assertEqual(profile.member_type, MemberProfile.MemberType.HUNTER)
+        self.assertEqual(profile.hunting_licence_number, "SK-NR-2026-001")
+        self.assertEqual(profile.licence_valid_until, date(2027, 1, 31))
+        self.assertEqual(profile.insurance_valid_until, date(2027, 1, 31))
+
     def test_export_my_data_returns_gdpr_json_bundle(self):
         self.client.force_login(self.user)
         self.client.post(
@@ -266,6 +394,19 @@ class MembershipApplicationAndExportViewsTests(TestCase):
         self.assertEqual(len(payload["fee_quotes"]), 1)
         self.assertEqual(payload["fee_quotes"][0]["total_amount"], "20.00")
         self.assertEqual(len(payload["consents"]), 1)
+
+        # A recorded payment is exported together with its status history.
+        profile = MemberProfile.objects.get(user=self.user)
+        payment = record_manual_payment(
+            PaymentRecord(member=profile, amount=Decimal("20.00"), status=PaymentRecord.Status.PENDING)
+        )
+        change_payment_status(payment, PaymentRecord.Status.PAID)
+        payload = json.loads(self.client.get(reverse("membership:export_my_data")).content)
+        exported_history = payload["payments"][0]["status_history"]
+        self.assertEqual(
+            [(h["previous_status"], h["new_status"]) for h in exported_history],
+            [("pending", "paid"), ("", "pending")],
+        )
 
 
 class MembershipLifecycleAndCardTests(TestCase):
@@ -337,6 +478,18 @@ class MembershipLifecycleAndCardTests(TestCase):
         self.profile.refresh_from_db()
         self.assertEqual(self.profile.status, MemberProfile.Status.SUSPENDED)
         self.assertEqual(self.profile.status_history.count(), 2)
+
+    def test_transition_to_active_requires_valid_until(self):
+        # Guard in the service: no caller can create an "active" member without an end date.
+        with self.assertRaises(ValueError):
+            transition_member_status(
+                member=self.profile,
+                new_status=MemberProfile.Status.ACTIVE,
+                changed_by=self.secretariat_user,
+            )
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.status, MemberProfile.Status.APPLICANT)
+        self.assertEqual(self.profile.status_history.count(), 0)
 
     def test_member_card_displays_only_mvp_fields_and_supports_download(self):
         transition_member_status(
@@ -586,6 +739,146 @@ class SecretariatBackOfficeTests(TestCase):
         self.assertEqual(payment.status, PaymentRecord.Status.PAID)
         self.assertIsNotNone(payment.payment_date)
         self.assertEqual(payment.recorded_by, self.secretariat_user)
+
+    def test_payment_status_changes_are_kept_in_audit_trail(self):
+        self.client.force_login(self.secretariat_user)
+        detail_url = reverse(
+            "membership:backoffice_member_detail",
+            kwargs={"member_id": self.profile.pk},
+        )
+        self.client.post(
+            detail_url,
+            {
+                "action": "record_payment",
+                "quote": self.quote.pk,
+                "status": PaymentRecord.Status.PENDING,
+                "amount": "85.00",
+                "currency": "EUR",
+                "reference": "VS-2026-0100",
+            },
+        )
+        payment = PaymentRecord.objects.get(member=self.profile)
+        update_url = reverse(
+            "membership:backoffice_update_payment_status",
+            kwargs={"payment_id": payment.pk},
+        )
+        self.client.post(update_url, {"status": PaymentRecord.Status.OVERDUE})
+        self.client.post(update_url, {"status": PaymentRecord.Status.PAID})
+        # Posting the same status again must not add an extra history row.
+        self.client.post(update_url, {"status": PaymentRecord.Status.PAID})
+
+        history = list(
+            payment.status_history.order_by("changed_at", "pk").values_list(
+                "previous_status", "new_status", "changed_by"
+            )
+        )
+        staff_pk = self.secretariat_user.pk
+        self.assertEqual(
+            history,
+            [
+                ("", "pending", staff_pk),
+                ("pending", "overdue", staff_pk),
+                ("overdue", "paid", staff_pk),
+            ],
+        )
+
+        response = self.client.get(detail_url)
+        self.assertContains(response, "Payment Status History")
+        self.assertEqual(len(response.context["payment_history"]), 3)
+
+        with self.assertRaises(ValueError):
+            change_payment_status(payment, "refunded", changed_by=self.secretariat_user)
+
+    def test_admin_payment_change_is_audited_and_history_is_read_only(self):
+        admin_user = User.objects.create_superuser(
+            "root_demo", "root@example.test", "StrongPassword123!"
+        )
+        self.client.force_login(admin_user)
+        payment = record_manual_payment(
+            PaymentRecord(member=self.profile, amount=Decimal("85.00")),
+            recorded_by=self.secretariat_user,
+        )
+        response = self.client.post(
+            reverse("admin:membership_paymentrecord_change", args=[payment.pk]),
+            {
+                "member": self.profile.pk,
+                "quote": "",
+                "status": PaymentRecord.Status.PAID,
+                "amount": "85.00",
+                "currency": "EUR",
+                "reference": "",
+                "payment_date": "2026-12-01",
+                "recorded_by": "",
+                "notes": "",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        latest = payment.status_history.first()
+        self.assertEqual(
+            (latest.previous_status, latest.new_status, latest.changed_by),
+            ("pending", "paid", admin_user),
+        )
+
+        # Even a superuser only views audit rows: the change page has no Save button.
+        history_page = self.client.get(
+            reverse("admin:membership_paymentstatushistory_change", args=[latest.pk])
+        )
+        self.assertEqual(history_page.status_code, 200)
+        self.assertNotContains(history_page, 'name="_save"')
+
+    def test_secretariat_updates_verified_member_data_and_member_cannot(self):
+        detail_url = reverse(
+            "membership:backoffice_member_detail",
+            kwargs={"member_id": self.profile.pk},
+        )
+        payload = {
+            "action": "update_member_data",
+            "member_type": MemberProfile.MemberType.HUNTER,
+            "hunting_licence_number": "SK-NR-2027-555",
+            "licence_valid_until": "2028-03-31",
+            "insurance_valid_until": "2027-12-31",
+        }
+
+        self.client.force_login(self.member_user)
+        self.assertEqual(self.client.post(detail_url, payload).status_code, 403)
+
+        self.client.force_login(self.secretariat_user)
+        invalid_response = self.client.post(
+            detail_url, dict(payload, hunting_licence_number="")
+        )
+        self.assertContains(invalid_response, "Please provide a hunting licence number")
+
+        self.assertRedirects(self.client.post(detail_url, payload), detail_url)
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.hunting_licence_number, "SK-NR-2027-555")
+        self.assertEqual(self.profile.licence_valid_until, date(2028, 3, 31))
+        self.assertEqual(self.profile.insurance_valid_until, date(2027, 12, 31))
+
+    def test_activation_without_or_with_past_valid_until_is_rejected(self):
+        self.client.force_login(self.secretariat_user)
+        detail_url = reverse(
+            "membership:backoffice_member_detail",
+            kwargs={"member_id": self.profile.pk},
+        )
+        for valid_until, expected_error in (
+            ("", "Set a valid-until date when the membership status is Active."),
+            ("2020-01-01", "An active membership cannot end in the past."),
+        ):
+            response = self.client.post(
+                detail_url,
+                {
+                    "action": "update_status",
+                    "status": MemberProfile.Status.ACTIVE,
+                    "valid_from": "",
+                    "valid_until": valid_until,
+                },
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertContains(response, expected_error)
+
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.status, MemberProfile.Status.APPLICANT)
+        self.assertEqual(self.profile.status_history.count(), 0)
 
     def test_secretariat_quick_add_creates_member_profile_history_and_quote(self):
         self.client.force_login(self.secretariat_user)

@@ -77,7 +77,8 @@ browser-only parts (layout, downloads, print preview, mobile view) are checked b
 | 0.1 | `docker compose down -v`, then `docker compose up --build -d`, then `docker compose logs web` | the log contains `[entrypoint] Applying database migrations...`, `[entrypoint] Loading synthetic demo data (idempotent)...` and the Django development server start | [ ] |
 | 0.2 | Open <http://localhost:8000/> | public home page (Student B's site) loads | [ ] |
 | 0.3 | `docker compose exec web python manage.py createsuperuser` (username `admin1`, e-mail `admin1@example.test`) | superuser created | [ ] |
-| 0.4 | `docker compose exec web python manage.py test` | `Ran 54 tests …` and `OK` | [ ] |
+| 0.4 | `docker compose exec web python manage.py test` | `Ran 63 tests …` and `OK` | [ ] |
+| 0.5 | With `DEMO_ACCOUNT_PASSWORD` set in `.env`: `docker compose logs web` after the first start; then `docker compose restart web` and check the log again | first start: "Created demo account: secretariat.demo" and four `member.*` accounts; after the restart: "… already exists - left unchanged" for the fee rule and every account | [ ] |
 
 ## 1. Registration and sign-in
 
@@ -135,12 +136,18 @@ browser-only parts (layout, downloads, print preview, mobile view) are checked b
 
 ## 6. Secretariat back office: approval and validity
 
+> Dates in sections 6, 9 and 11 assume a run before 2026-12-31. *Active* is refused with a valid-until date in the
+> past, so after that day add one year to every date in these sections (and to the expected outputs).
+
 | # | Step | Expected result | Result |
 |---|------|-----------------|--------|
 | 6.1 | Sign in as `admin1`, open `/membership/backoffice/` | member directory (columns Member ID, Name & Account, Category, Status, Valid Until, Latest Payment, Actions); `member.demo` is listed as *Applicant* | [ ] |
 | 6.2 | Search for `member.demo`, then filter by status *Applicant* and category *Hunter*; press *Reset* | the list narrows to that member; *Reset* clears the filters | [ ] |
 | 6.3 | Click the member's *Manage* action | detail page with profile data, the status form, the payment form, payments, frozen quotes and status history | [ ] |
-| 6.4 | In "Approve / Update Lifecycle Status" choose *Active*, valid from `2026-01-01`, valid until `2026-12-31`, note `Approved after document check`, press *Save Status & Validity Dates* | message "Membership status updated to 'Active' (Member ID: HA-2026-0001)."; status Active; the history shows "applicant → active" with your note | [ ] |
+| 6.4a | Choose *Active* but leave *Valid until* empty, press save; then try a past date such as `2020-01-01` | errors "Set a valid-until date when the membership status is Active." and "An active membership cannot end in the past. …"; the status stays *Applicant* | [ ] |
+| 6.4 | In "Approve / Update Lifecycle Status" choose *Active*, valid from `2026-01-01`, valid until `2026-12-31`, note `Approved after document check`, press *Save Status & Validity Dates* | message "Membership status updated to 'Active' (Member ID: HA-…)."; status Active; the history shows "applicant → active" with your note | [ ] |
+| 6.4b | Window A (signed in as `member.demo`): open *Apply* again, try to change the licence expiry date and the category, submit | category, licence number, licence and insurance dates are greyed out with "Verified by the secretariat…"; after saving they are unchanged on *My membership*; a changed phone number is saved | [ ] |
+| 6.4c | Back office, same member: in **Verified Membership Data** set the insurance date to `2027-06-30`, press *Save Verified Data*; then clear the licence number but keep the licence date and save | first: "Verified membership data saved." and the new date in the profile summary; second: error "Please provide a hunting licence number …", nothing saved | [ ] |
 | 6.5 | Click *View Digital Card* | the card shows the member number and status Active; the back link is "Back to member detail" and returns to the detail page | [ ] |
 | 6.6 | Click *+ Quick-Add Member* and create `quick.demo`: e-mail `quick.demo@example.test`, first name `Quick`, last name `Demo`, *Non-Hunter*, status *Applicant*, phone `+421900333444`, street `Hlavna 2`, city `Zilina`, postal code `01001` (the other fields stay empty) | message "Member 'quick.demo' created with status 'Applicant'."; redirect to the new member's detail page; history entry "Quick-added by secretariat." and a frozen quote of 35.00 EUR exist. The account has no usable password (it cannot sign in) | [ ] |
 | 6.7 | Submit the quick-add form again with the same username and e-mail | errors "A user with this username already exists." and "A user with this email address already exists."; no duplicate created | [ ] |
@@ -151,9 +158,11 @@ Use the detail page of `member.demo`.
 
 | # | Step | Expected result | Result |
 |---|------|-----------------|--------|
-| 7.1 | In the payment form choose status *Pending*, amount `70.00` (the form pre-fills the latest quote total, overwrite it), currency `EUR`, reference `REF-1`, press the save button | message "Recorded pending payment of 70.00 EUR (Ref: REF-1)."; the "Payment Audit Trail" shows the row with *Recorded By* `admin1` | [ ] |
+| 7.1 | In the payment form choose status *Pending*, amount `70.00` (the form pre-fills the latest quote total, overwrite it), currency `EUR`, reference `REF-1`, press the save button | message "Recorded pending payment of 70.00 EUR (Ref: REF-1)."; the "Payments" table shows the row with *Recorded By* `admin1`; "Payment Status History" shows "none → pending" | [ ] |
 | 7.2 | Change that row's status to *Paid* with the select and press its update button | message "Payment #1 updated to Paid."; the payment date shows today's date | [ ] |
 | 7.3 | Change it to *Overdue*, then to *Cancelled* | each change is accepted ("Payment #1 updated to Overdue." / "… to Cancelled.") | [ ] |
+| 7.3a | Press the update button again without changing the status; then open the "Payment Status History" | message "… is already Cancelled; nothing was changed."; the history lists pending, paid, overdue and cancelled in order (newest first), each with `admin1`, and no extra line | [ ] |
+| 7.3b | `/admin/` → *Payment status history* → open any line | the line is shown read-only (no *Save* button, no *Add* button in the list) | [ ] |
 | 7.4 | Submit the payment form with amount `0` | error "Payment amount must be greater than zero."; nothing recorded | [ ] |
 | 7.5 | Open the directory again | the *Latest Payment* column of `member.demo` shows the newest payment status | [ ] |
 | 7.6 | Look for any card form, payment gateway or redirect to an external payment provider | none exists (payments are recorded manually only) | [ ] |

@@ -25,6 +25,7 @@ lawyer or data-protection contact can review it quickly.
 | Fee quotes (`membership_feequote`) | amounts, tariff version, add-on choices, linked to the member | transparent fee, frozen history | the person; secretariat and administrators | same; deleting the member deletes quotes |
 | Consent records (`membership_consentrecord`) | purpose, consent version, exact text, accepted, timestamp | proof of the consent given | the person (own page and export); administrators | same |
 | Payments (`membership_paymentrecord`) | status, amount, currency, reference, date, free-text note, acting staff user | manual payment tracking | secretariat and administrators; the person sees them in the export | same; **deleting a member in the Django admin deletes the payments too** |
+| Payment status history (`membership_paymentstatushistory`) | old and new status, time, acting staff user, note | audit trail of manual payments (ADR 0008) | secretariat and administrators (read-only); the person sees the statuses and times in the export | deleted together with the payment |
 | Status history (`membership_membershipstatushistory`) | status changes, free-text note, acting staff user, time | audit trail | secretariat and administrators; the person sees it on *My membership* | same |
 | Sessions (`django_session`) | session key and data, expiry | keep users signed in | nobody (technical) | 2 weeks, then unused rows remain until cleared with `clearsessions` |
 | Volunteer enquiries (`public_site_volunteerenquiry`) | full name, region, e-mail, phone, interests, message, consent flag, status, internal staff note | answer volunteer interest (Student B) | editors and administrators via the Django admin | no rule |
@@ -75,7 +76,7 @@ Notes:
 
 | Right | How it is handled today | Status |
 |-------|-------------------------|--------|
-| Access (Art. 15) and portability (Art. 20) | the member downloads a JSON file with account, profile, quotes, consents, status history and payments (`/membership/export-data/`); test `test_export_my_data_returns_gdpr_json_bundle`; manual checklist section 5 | Supported (membership data only) |
+| Access (Art. 15) and portability (Art. 20) | the member downloads a JSON file with account, profile, quotes, consents, status history and payments, each payment with its status history (`/membership/export-data/`); test `test_export_my_data_returns_gdpr_json_bundle`; manual checklist section 5 | Supported (membership data only) |
 | Access to public-site enquiry data | not part of the member export; editors can look the person up in the Django admin | Manual |
 | Rectification (Art. 16) | the member edits profile fields by submitting the application form again (this also creates a new quote and consent record); name changes work the same way; e-mail and username changes go through staff | Supported / Manual |
 | Erasure (Art. 17) | **manual procedure**, described below and printed on the member's page; no delete button | Manual |
@@ -146,7 +147,7 @@ below describe how staff can carry it out with the tools that exist.
 | Encrypted connections (HTTPS) and encryption at rest | Open | demo runs on plain HTTP; deployment guide section 3 |
 | Backups protected, access restricted, retention defined | Open / Decision | deployment guide section 4: backups are plain files that contain personal data; the repository ignores them (`backups/`, `*.dump`) |
 | Logs free of personal data | Partial | the notification log line contains the recipient e-mail (hidden unless INFO logging is on) and the console e-mail backend prints whole e-mails; the public enquiry logs contain no personal data |
-| Audit trail of staff actions | Partial | status changes and payments record the acting user; payment rows keep only the last change; exports and reads are not logged |
+| Audit trail of staff actions | Partial | status changes and every payment status change record the acting user in append-only, read-only history tables; changes to other fields are not logged field by field; exports and reads are not logged |
 | Staff awareness: handle member data only when needed, no copies into chats, e-mails or AI tools | Supported (documented) | user guide B7 |
 | Breach detection and notification procedure (Art. 33, 34) | Open / Decision | nothing built; needs an owner and a process |
 

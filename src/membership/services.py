@@ -7,7 +7,14 @@ from django.utils import timezone
 from django.contrib.auth import get_user_model
 from django.db.models import Q
 
-from .models import FeeQuote, FeeRule, MemberProfile, MembershipStatusHistory
+from .models import (
+    FeeQuote,
+    FeeRule,
+    MemberProfile,
+    MembershipStatusHistory,
+    PaymentRecord,
+    PaymentStatusHistory,
+)
 
 DEFAULT_CONSENT_VERSION = "2026-v1-demo"
 DEFAULT_CONSENT_TEXT = (
@@ -145,6 +152,17 @@ def transition_member_status(
     if new_status not in valid_statuses:
         raise ValueError(f"Invalid membership status: {new_status}")
 
+    # An active member without an end date would show "Active" everywhere while
+    # check_eligibility() reports active=False (it needs valid_until), so the two
+    # parts of the system would disagree. Forms show a friendly error first; this
+    # guard protects every other caller (seed command, shell, future code).
+    if (
+        new_status == MemberProfile.Status.ACTIVE
+        and valid_until is None
+        and member.valid_until is None
+    ):
+        raise ValueError("An active membership needs a valid-until date.")
+
     with transaction.atomic():
         previous_status = member.status
         member.status = new_status
@@ -171,6 +189,61 @@ def transition_member_status(
         )
 
     return member
+
+def record_manual_payment(payment: PaymentRecord, recorded_by=None) -> PaymentRecord:
+    """
+    Save a new manual payment and open its audit trail with a first history row.
+
+    `payment` is an unsaved PaymentRecord (for example from ManualPaymentForm with
+    commit=False) that already has its member, amount, status, etc.
+    """
+    with transaction.atomic():
+        payment.recorded_by = recorded_by
+        payment.save()
+        PaymentStatusHistory.objects.create(
+            payment=payment,
+            previous_status="",
+            new_status=payment.status,
+            changed_by=recorded_by,
+            note="Payment recorded.",
+        )
+    return payment
+
+
+def change_payment_status(
+    payment: PaymentRecord,
+    new_status: str,
+    changed_by=None,
+    note: str = "",
+) -> bool:
+    """
+    Change the status of a manual payment and append an audit-trail row.
+
+    Returns False (and writes nothing) when the status is already `new_status`,
+    so the history only contains real changes.
+    """
+    valid_statuses = {choice[0] for choice in PaymentRecord.Status.choices}
+    if new_status not in valid_statuses:
+        raise ValueError(f"Invalid payment status: {new_status}")
+    if new_status == payment.status:
+        return False
+
+    with transaction.atomic():
+        previous_status = payment.status
+        payment.status = new_status
+        payment.recorded_by = changed_by
+        if new_status == PaymentRecord.Status.PAID and payment.payment_date is None:
+            payment.payment_date = timezone.localdate()
+        payment.save(update_fields=["status", "recorded_by", "payment_date", "updated_at"])
+        PaymentStatusHistory.objects.create(
+            payment=payment,
+            previous_status=previous_status,
+            new_status=new_status,
+            changed_by=changed_by,
+            note=note or f"Status changed from {previous_status} to {new_status}.",
+        )
+    return True
+
 
 def _parse_target_date(target_date: date | str | None) -> date:
     if target_date is None:

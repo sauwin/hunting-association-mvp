@@ -33,6 +33,7 @@ Settings come from environment variables, usually from a `.env` file next to `do
 | `DB_HOST`, `DB_PORT` | Django | `db`, `5432` | Compose always overrides them for `web` |
 | `WEB_PORT`, `DB_HOST_PORT` | Compose | `8000`, `5432` | host ports |
 | `SEED_DEMO_DATA` | entrypoint | Compose: `True`; entrypoint alone: `False` | load synthetic demo data at start |
+| `DEMO_ACCOUNT_PASSWORD` | `seed_membership_demo` | empty (`.env.example`: a demo value) | password of the synthetic demo accounts; empty = no accounts |
 | `EMAIL_BACKEND`, `DEFAULT_FROM_EMAIL` | Django | console backend, `noreply@hunting-association-mvp.local` | the console backend only prints e-mails to the log |
 
 Two things are **not** configurable through the environment today: the login rate limit (Django settings
@@ -60,9 +61,12 @@ docker compose logs -f web      # follow the application log (also shows e-mails
 
 Notes:
 
-- With `SEED_DEMO_DATA=True` the seed commands run at **every** start and *update* the sample fee rule `2026-v1-sample`
-  and the sample articles and representatives back to their seeded values. Do not leave it on if staff have edited those
-  records; use `SEED_DEMO_DATA=False`.
+- With `SEED_DEMO_DATA=True` the seed commands run at **every** start. The membership seed only *creates* what is
+  missing: an edited fee rule `2026-v1-sample` and existing demo accounts are left unchanged (since 2026-12-01). Student
+  B's seeds still *update* the sample articles and representatives back to their seeded values, so do not leave it on if
+  staff have edited those records; use `SEED_DEMO_DATA=False`.
+- `DEMO_ACCOUNT_PASSWORD` (in `.env.example`) makes the membership seed create the synthetic demo accounts listed in the
+  README. Leave it empty, and `SEED_DEMO_DATA=False`, anywhere except a local demo.
 - Changing `DB_PASSWORD` after the volume exists has no effect on the stored password; reset the volume or change the
   password inside PostgreSQL.
 

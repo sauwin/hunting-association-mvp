@@ -21,6 +21,13 @@
     <form method="post" action="{% url 'membership:apply' %}" novalidate class="space-y-6">
         {% csrf_token %}
 
+        {% if form.is_locked %}
+        <div class="rounded-lg bg-stone-50 border border-stone-200 p-4 text-sm text-stone-700" role="note">
+            Your membership has been approved, so the category, hunting licence and insurance details are locked.
+            They were verified by the secretariat; please contact the secretariat if they need to change.
+        </div>
+        {% endif %}
+
         {% if form.non_field_errors %}
         <div class="rounded-lg bg-red-50 border border-red-200 p-4 text-sm text-red-700" role="alert">
             {% for error in form.non_field_errors %}<p>{{ error }}</p>{% endfor %}

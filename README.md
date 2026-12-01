@@ -52,12 +52,23 @@ open <http://localhost:8000/>.
 
 ### What is loaded as demo data
 
-- one sample fee rule (`2026-v1-sample`, marked *SAMPLE / PLACEHOLDER*),
+- one sample fee rule (`2026-v1-sample`, marked *SAMPLE / PLACEHOLDER*); it is created
+  only if missing, so fee edits made in the admin survive a restart,
 - 3 article categories, 6 published articles and 1 draft article (Slovak sample content),
-- 5 sample regional representatives and 2 sample volunteer enquiries.
+- 5 sample regional representatives and 2 sample volunteer enquiries,
+- synthetic demo accounts, **only if `DEMO_ACCOUNT_PASSWORD` is set** (it is in
+  `.env.example`, so `cp .env.example .env` turns them on). All of them use that password:
 
-There are no user accounts yet. Create an administrator (this account may use
-the secretariat back office, because superusers pass every role check):
+| Username | Role | Membership state |
+|----------|------|------------------|
+| `secretariat.demo` | secretariat | - (opens the back office) |
+| `member.active` | member | active, paid, licence and insurance valid |
+| `member.expiring` | member | active, ends 20 days after the first start (shows up in renewal reminders) |
+| `member.applicant` | member | applicant waiting for approval, payment pending |
+| `member.expired` | member | ended 30 days before the first start, payment overdue |
+
+Demo accounts are created once and never changed by later starts. For the Django
+admin, create an administrator (superusers also pass every role check):
 
 ```bash
 docker compose exec web python manage.py createsuperuser
@@ -134,10 +145,10 @@ docker compose exec web python manage.py test
 |----------|---------|
 | [`docs/contracts.md`](docs/contracts.md) | Contracts between the membership module and the public site (eligibility, notifications, registration link) |
 | [`docs/api.md`](docs/api.md) | API reference: endpoints, query parameters, status codes (`200`, `400`, `401`, `403`, `404`) and sample JSON/HTML flows, including `/membership/api/eligibility/` |
-| [`docs/test-report.md`](docs/test-report.md) | Automated test results (54 tests, coverage) and traceability to the acceptance criteria |
+| [`docs/test-report.md`](docs/test-report.md) | Automated test results (62 tests, coverage) and traceability to the acceptance criteria |
 | [`docs/manual-test-checklist.md`](docs/manual-test-checklist.md) | Step-by-step manual checks: registration, application, quotes, card, GDPR export, back office, payments, CSV, eligibility, reminders |
 | [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) | Third-party libraries, front-end resources and container images with their licences |
-| [`docs/user-guide.md`](docs/user-guide.md) | Short user guide: members (register, apply, card, data export) and secretariat/admin staff (approvals, payments, CSV, fee rules, reminders) |
+| [`docs/user-guide.md`](docs/user-guide.md) | Short user guide: members (register, apply, card, data export) and secretariat/admin staff (approvals, verified member data, payments and their history, CSV, fee rules, reminders) |
 | [`docs/deployment-and-backup.md`](docs/deployment-and-backup.md) | Running the stack, environment variables, production hardening list, PostgreSQL backup and restore with `pg_dump` / `pg_restore` |
 | [`docs/owasp-checklist.md`](docs/owasp-checklist.md) | OWASP Top 10:2025 review of the MVP with status, evidence and open actions |
 | [`docs/gdpr-checklist.md`](docs/gdpr-checklist.md) | GDPR checklist: personal-data inventory, consent, data subject rights, manual deletion procedure, open decisions (not legal advice) |
@@ -145,11 +156,10 @@ docker compose exec web python manage.py test
 | [`docs/membership-model.md`](docs/membership-model.md) | Membership data model and privacy notes |
 | [`docs/content-model.md`](docs/content-model.md) | Public-site content model |
 | [`docs/wireframes.md`](docs/wireframes.md) | Public-site user flow and wireframes |
-| [`docs/adr/`](docs/adr/) | Architecture decision records |
-| [`docs/manual-test-checklist.md`](docs/manual-test-checklist.md) | End-to-end manual verification checklist |
-| [`docs/security-and-gdpr-checklist.md`](docs/security-and-gdpr-checklist.md) | OWASP Top 10 and GDPR compliance checklist |
-| [`docs/handover-and-operations.md`](docs/handover-and-operations.md) | Editor guide, deployment, PostgreSQL backup/restore, and library licences |
-| [`docs/demo-script.md`](docs/demo-script.md) | 5-minute MVP demo walkthrough script |
+| [`docs/adr/`](docs/adr/) | Architecture decision records (ADR 0004 is superseded by ADR 0006) |
+| [`docs/security-and-gdpr-checklist.md`](docs/security-and-gdpr-checklist.md) | Public site (Student B): OWASP Top 10 and GDPR checklist |
+| [`docs/handover-and-operations.md`](docs/handover-and-operations.md) | Public site (Student B): editor guide, deployment, backup/restore, library licences |
+| [`docs/demo-script.md`](docs/demo-script.md) | Public site (Student B): 5-minute demo walkthrough script |
 | [`docs/ai-log.md`](docs/ai-log.md) | Log of AI-assisted work sessions |
 
 ## Security notes for developers
