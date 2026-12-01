@@ -6,7 +6,9 @@ from django import forms
 # so that forms of both modules look identical.
 INPUT_CLASSES = (
     "w-full rounded-lg border border-stone-300 bg-white px-3.5 py-2.5 text-stone-900 "
-    "focus:border-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-700/20"
+    "focus:border-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-700/20 "
+    # Locked (disabled) fields, e.g. staff-verified data after approval, look read-only.
+    "disabled:cursor-not-allowed disabled:bg-stone-100 disabled:text-stone-500"
 )
 CHECKBOX_CLASSES = "h-4 w-4 rounded border-stone-300 text-forest-600 focus:ring-forest-600"
 

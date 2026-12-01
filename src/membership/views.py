@@ -1,4 +1,5 @@
 import csv
+import logging
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -15,6 +16,7 @@ from datetime import date
 
 from accounts.models import User
 from accounts.permissions import role_required
+from common import notifications
 
 from .forms import (
     FeeCalculatorPreviewForm,
@@ -22,23 +24,53 @@ from .forms import (
     MembershipApplicationForm,
     MemberStatusUpdateForm,
     SecretariatQuickAddMemberForm,
+    VerifiedMemberDataForm,
 )
 from .models import (
     ConsentRecord,
     MemberProfile,
     MembershipStatusHistory,
     PaymentRecord,
+    PaymentStatusHistory,
 )
 from .services import (
     DEFAULT_CONSENT_TEXT,
     DEFAULT_CONSENT_VERSION,
     DELETION_REQUEST_PROCEDURE_TEXT,
     calculate_fee_breakdown,
+    change_payment_status,
     check_eligibility,
     create_frozen_fee_quote,
     get_active_fee_rule,
+    record_manual_payment,
     transition_member_status,
 )
+
+
+logger = logging.getLogger(__name__)
+
+
+def _notify_application_received(user, quote) -> None:
+    """
+    Confirm a new application through the shared notification interface.
+
+    Called after the application has been saved. A broken mail server must not turn
+    a saved application into an error page, so a failure is logged, not raised.
+    """
+    try:
+        notifications.send(
+            channel="email",
+            recipient=user.email,
+            template="application_received",
+            context={
+                "applicant_name": user.get_full_name() or user.username,
+                "quote_total": quote.total_amount,
+                "currency": quote.currency,
+                "rule_version": quote.rule_version_snapshot,
+            },
+        )
+    except Exception:
+        logger.exception("application_received notification failed for user id=%s", user.pk)
 
 
 def fee_calculator_view(request: HttpRequest) -> HttpResponse:
@@ -121,6 +153,11 @@ def apply_membership(request: HttpRequest) -> HttpResponse:
                     apply_reduced_rate=form.cleaned_data["apply_reduced_rate"],
                     fee_rule=active_rule,
                 )
+
+            # Outside the transaction: only send once the application is really saved,
+            # and only for a first application (not for later profile updates).
+            if is_new_profile:
+                _notify_application_received(request.user, quote)
 
             messages.success(
                 request,
@@ -340,8 +377,16 @@ def export_my_data(request: HttpRequest) -> JsonResponse:
                     p.payment_date.isoformat() if p.payment_date else None
                 ),
                 "created_at": p.created_at.isoformat(),
+                "status_history": [
+                    {
+                        "previous_status": h.previous_status,
+                        "new_status": h.new_status,
+                        "changed_at": h.changed_at.isoformat(),
+                    }
+                    for h in p.status_history.all()
+                ],
             }
-            for p in profile.payments.all()
+            for p in profile.payments.prefetch_related("status_history")
         ]
 
     response = JsonResponse(payload, json_dumps_params={"indent": 2})
@@ -432,6 +477,7 @@ def backoffice_member_detail(
         }
     )
     payment_form = ManualPaymentForm(member=profile)
+    member_data_form = VerifiedMemberDataForm(instance=profile)
 
     if request.method == "POST":
         action = request.POST.get("action")
@@ -457,13 +503,28 @@ def backoffice_member_detail(
                     member_id=profile.pk,
                 )
 
+        elif action == "update_member_data":
+            # A separate copy of the profile: ModelForm validation writes the posted
+            # values onto its instance, and an invalid form must not change what the
+            # rest of this page shows.
+            member_data_form = VerifiedMemberDataForm(
+                request.POST,
+                instance=MemberProfile.objects.get(pk=profile.pk),
+            )
+            if member_data_form.is_valid():
+                member_data_form.save()
+                messages.success(request, "Verified membership data saved.")
+                return redirect(
+                    "membership:backoffice_member_detail",
+                    member_id=profile.pk,
+                )
+
         elif action == "record_payment":
             payment_form = ManualPaymentForm(request.POST, member=profile)
             if payment_form.is_valid():
                 payment = payment_form.save(commit=False)
                 payment.member = profile
-                payment.recorded_by = request.user
-                payment.save()
+                record_manual_payment(payment, recorded_by=request.user)
                 messages.success(
                     request,
                     f"Recorded {payment.get_status_display().lower()} payment of "
@@ -481,8 +542,12 @@ def backoffice_member_detail(
             "profile": profile,
             "status_form": status_form,
             "payment_form": payment_form,
+            "member_data_form": member_data_form,
             "quotes": profile.fee_quotes.all(),
             "payments": profile.payments.select_related("quote", "recorded_by").all(),
+            "payment_history": PaymentStatusHistory.objects.filter(
+                payment__member=profile
+            ).select_related("payment", "changed_by"),
             "status_history": profile.status_history.select_related("changed_by").all(),
             "consents": profile.user.consent_records.all(),
             "payment_status_choices": PaymentRecord.Status.choices,
@@ -501,20 +566,22 @@ def backoffice_update_payment_status(
         pk=payment_id,
     )
     new_status = (request.POST.get("status") or "").strip()
-    valid_statuses = {choice[0] for choice in PaymentRecord.Status.choices}
 
-    if new_status not in valid_statuses:
+    try:
+        changed = change_payment_status(payment, new_status, changed_by=request.user)
+    except ValueError:
         messages.error(request, "Invalid payment status selected.")
     else:
-        payment.status = new_status
-        payment.recorded_by = request.user
-        if new_status == PaymentRecord.Status.PAID and payment.payment_date is None:
-            payment.payment_date = timezone.localdate()
-        payment.save(update_fields=["status", "recorded_by", "payment_date", "updated_at"])
-        messages.success(
-            request,
-            f"Payment #{payment.pk} updated to {payment.get_status_display()}.",
-        )
+        if changed:
+            messages.success(
+                request,
+                f"Payment #{payment.pk} updated to {payment.get_status_display()}.",
+            )
+        else:
+            messages.info(
+                request,
+                f"Payment #{payment.pk} is already {payment.get_status_display()}; nothing was changed.",
+            )
 
     return redirect(
         "membership:backoffice_member_detail",

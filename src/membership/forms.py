@@ -12,6 +12,41 @@ from .services import DEFAULT_CONSENT_TEXT
 User = get_user_model()
 
 
+def validate_active_validity(form: forms.Form, cleaned_data: dict) -> None:
+    """
+    Shared rule for the status form and the quick-add form: an active membership
+    must have a valid-until date that has not already passed. Without it the member
+    would look active in the back office but check_eligibility() would say otherwise.
+    """
+    if cleaned_data.get("status") != MemberProfile.Status.ACTIVE:
+        return
+
+    valid_until = cleaned_data.get("valid_until")
+    if valid_until is None:
+        form.add_error(
+            "valid_until",
+            "Set a valid-until date when the membership status is Active.",
+        )
+    elif valid_until < timezone.localdate():
+        form.add_error(
+            "valid_until",
+            "An active membership cannot end in the past. Choose a later date or the Expired status.",
+        )
+
+
+def validate_licence_number_for_expiry(form: forms.Form, cleaned_data: dict) -> None:
+    """A licence expiry date only makes sense together with the licence number."""
+    if form.fields["hunting_licence_number"].disabled:
+        return  # locked field: the member cannot fix it here, staff own this data
+    licence_valid_until = cleaned_data.get("licence_valid_until")
+    licence_number = (cleaned_data.get("hunting_licence_number") or "").strip()
+    if licence_valid_until and not licence_number:
+        form.add_error(
+            "hunting_licence_number",
+            "Please provide a hunting licence number when specifying a licence expiry date.",
+        )
+
+
 class FeeCalculatorPreviewForm(TailwindFormMixin, forms.Form):
     member_type = forms.ChoiceField(
         choices=MemberProfile.MemberType.choices,
@@ -74,6 +109,16 @@ class MembershipApplicationForm(TailwindFormMixin, forms.ModelForm):
             "insurance_valid_until": forms.DateInput(attrs={"type": "date"}),
         }
 
+    # Data the secretariat checks before approving. check_eligibility() trusts these
+    # values (Student B relies on the result), so after approval a member must not
+    # be able to change them alone; staff edit them in the back office instead.
+    STAFF_VERIFIED_FIELDS = (
+        "member_type",
+        "hunting_licence_number",
+        "licence_valid_until",
+        "insurance_valid_until",
+    )
+
     def __init__(self, *args, user=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.user = user
@@ -81,16 +126,22 @@ class MembershipApplicationForm(TailwindFormMixin, forms.ModelForm):
             self.fields["first_name"].initial = user.first_name
             self.fields["last_name"].initial = user.last_name
 
+        self.is_locked = bool(
+            self.instance.pk and self.instance.status != MemberProfile.Status.APPLICANT
+        )
+        if self.is_locked:
+            for name in self.STAFF_VERIFIED_FIELDS:
+                # A disabled field ignores whatever the browser sends and keeps the
+                # value stored on the instance, so the lock is enforced on the server.
+                self.fields[name].disabled = True
+                self.fields[name].help_text = (
+                    "Verified by the secretariat after approval. "
+                    "Contact the secretariat to change it."
+                )
+
     def clean(self):
         cleaned_data = super().clean()
-        valid_from_licence = cleaned_data.get("licence_valid_until")
-        licence_number = (cleaned_data.get("hunting_licence_number") or "").strip()
-
-        if valid_from_licence and not licence_number:
-            self.add_error(
-                "hunting_licence_number",
-                "Please provide a hunting licence number when specifying a licence expiry date.",
-            )
+        validate_licence_number_for_expiry(self, cleaned_data)
         return cleaned_data
 
 
@@ -126,6 +177,24 @@ class MemberStatusUpdateForm(TailwindFormMixin, forms.Form):
                 "valid_until",
                 "Valid-until date cannot be earlier than the valid-from date.",
             )
+        validate_active_validity(self, cleaned_data)
+        return cleaned_data
+
+
+class VerifiedMemberDataForm(TailwindFormMixin, forms.ModelForm):
+    """Secretariat form for the staff-verified data used by check_eligibility()."""
+
+    class Meta:
+        model = MemberProfile
+        fields = list(MembershipApplicationForm.STAFF_VERIFIED_FIELDS)
+        widgets = {
+            "licence_valid_until": forms.DateInput(attrs={"type": "date"}),
+            "insurance_valid_until": forms.DateInput(attrs={"type": "date"}),
+        }
+
+    def clean(self):
+        cleaned_data = super().clean()
+        validate_licence_number_for_expiry(self, cleaned_data)
         return cleaned_data
 
 
@@ -247,20 +316,15 @@ class SecretariatQuickAddMemberForm(TailwindFormMixin, forms.Form):
 
     def clean(self):
         cleaned_data = super().clean()
-        licence_valid_until = cleaned_data.get("licence_valid_until")
-        licence_number = (cleaned_data.get("hunting_licence_number") or "").strip()
         valid_from = cleaned_data.get("valid_from")
         valid_until = cleaned_data.get("valid_until")
 
-        if licence_valid_until and not licence_number:
-            self.add_error(
-                "hunting_licence_number",
-                "Please provide a hunting licence number when specifying a licence expiry date.",
-            )
+        validate_licence_number_for_expiry(self, cleaned_data)
 
         if valid_from and valid_until and valid_until < valid_from:
             self.add_error(
                 "valid_until",
                 "Valid-until date cannot be earlier than the valid-from date.",
             )
+        validate_active_validity(self, cleaned_data)
         return cleaned_data

@@ -7,7 +7,26 @@ from .models import (
     MemberProfile,
     MembershipStatusHistory,
     PaymentRecord,
+    PaymentStatusHistory,
 )
+from .services import record_manual_payment
+
+
+class ReadOnlyAuditAdmin(admin.ModelAdmin):
+    """
+    Audit rows are written by the application, never typed in by hand. Staff can read
+    them; nobody can add or edit them here, and only a superuser may delete one
+    (needed when an erasure request really requires deleting a whole member).
+    """
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return request.user.is_superuser
 
 
 @admin.register(MemberProfile)
@@ -58,7 +77,7 @@ class ConsentRecordAdmin(admin.ModelAdmin):
 
 
 @admin.register(MembershipStatusHistory)
-class MembershipStatusHistoryAdmin(admin.ModelAdmin):
+class MembershipStatusHistoryAdmin(ReadOnlyAuditAdmin):
     list_display = ("member", "previous_status", "new_status", "changed_by", "changed_at")
 
 
@@ -66,3 +85,26 @@ class MembershipStatusHistoryAdmin(admin.ModelAdmin):
 class PaymentRecordAdmin(admin.ModelAdmin):
     list_display = ("member", "amount", "currency", "status", "reference", "payment_date")
     list_filter = ("status",)
+
+    def save_model(self, request, obj, form, change):
+        # Keep the payment audit trail complete when staff use the Django admin
+        # instead of the back office.
+        if not change:
+            record_manual_payment(obj, recorded_by=request.user)
+            return
+        previous_status = form.initial.get("status", "")
+        super().save_model(request, obj, form, change)
+        if "status" in form.changed_data:
+            PaymentStatusHistory.objects.create(
+                payment=obj,
+                previous_status=previous_status,
+                new_status=obj.status,
+                changed_by=request.user,
+                note="Changed in the Django admin.",
+            )
+
+
+@admin.register(PaymentStatusHistory)
+class PaymentStatusHistoryAdmin(ReadOnlyAuditAdmin):
+    list_display = ("payment", "previous_status", "new_status", "changed_by", "changed_at")
+    list_filter = ("new_status",)

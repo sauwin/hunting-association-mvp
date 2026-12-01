@@ -257,3 +257,44 @@ class PaymentRecord(models.Model):
 
     def __str__(self) -> str:
         return f"{self.member} - {self.amount} {self.currency} ({self.status})"
+
+class PaymentStatusHistory(models.Model):
+    """
+    Append-only audit trail of manual payment statuses.
+
+    PaymentRecord only holds the *current* status. Every time staff record a payment
+    or change its status, one row is added here (who, when, from which status to
+    which), so earlier statuses are never lost.
+    """
+
+    payment = models.ForeignKey(
+        PaymentRecord,
+        on_delete=models.CASCADE,
+        related_name="status_history",
+    )
+    previous_status = models.CharField(
+        max_length=20,
+        choices=PaymentRecord.Status.choices,
+        blank=True,
+        help_text="Empty for the first entry (payment recorded).",
+    )
+    new_status = models.CharField(
+        max_length=20,
+        choices=PaymentRecord.Status.choices,
+    )
+    changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="recorded_payment_status_changes",
+    )
+    note = models.CharField(max_length=255, blank=True)
+    changed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-changed_at", "-pk"]
+        verbose_name_plural = "payment status history"
+
+    def __str__(self) -> str:
+        return f"Payment {self.payment_id}: {self.previous_status or 'none'} -> {self.new_status}"
