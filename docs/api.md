@@ -194,11 +194,11 @@ Membership application. `POST` fields:
 
 | Result | Status |
 |--------|--------|
-| Valid: profile (status `applicant`), consent record, status-history entry and a **frozen fee quote** are created | `302` to `/membership/my-application/` |
+| Valid: profile (status `applicant`), consent record, status-history entry and a **frozen fee quote** are created; for a first application an `application_received` e-mail is sent through `common.notifications.send()` (console backend in the demo; a sending error is logged and does not fail the request) | `302` to `/membership/my-application/` |
 | Missing consent, missing licence number, etc. | `200`, form shown again with errors, nothing saved |
 | Not signed in | `302` to sign-in |
 
-Submitting the form again (for an existing profile) updates the profile and creates one more consent record and one more frozen quote; earlier quotes are never changed.
+Submitting the form again (for an existing profile) updates the profile and creates one more consent record and one more frozen quote; earlier quotes are never changed, and no second e-mail is sent. Once the status is no longer `applicant`, `member_type`, `hunting_licence_number`, `licence_valid_until` and `insurance_valid_until` are disabled form fields: submitted values for them are ignored and only the secretariat changes them (`update_member_data`, section 5.3).
 
 ### 4.3 `GET /membership/my-application/` (signed-in)
 
@@ -241,7 +241,10 @@ Top-level keys of the JSON object:
   "fee_quotes": [],
   "consents": [],
   "status_history": [],
-  "payments": []
+  "payments": [{"status": "paid", "amount": "85.00", "currency": "EUR", "reference": "…", "payment_date": "…",
+                "created_at": "…",
+                "status_history": [{"previous_status": "pending", "new_status": "paid", "changed_at": "…"},
+                                   {"previous_status": "", "new_status": "pending", "changed_at": "…"}]}]
 }
 ```
 
@@ -275,17 +278,20 @@ Member detail. Unknown id: `404`. `POST` needs a hidden field `action`:
 
 | `action` | Other fields | Effect |
 |----------|--------------|--------|
-| `update_status` | `status`, `valid_from`, `valid_until`, `note` | lifecycle transition; a member number is generated on first approval; history entry written |
-| `record_payment` | `status`, `amount`, `currency`, `reference`, `payment_date`, `quote`, `notes` | creates a manual payment record attributed to the staff user |
+| `update_status` | `status`, `valid_from`, `valid_until`, `note` | lifecycle transition; a member number is generated on first approval; history entry written. `active` requires a `valid_until` that is not in the past |
+| `record_payment` | `status`, `amount`, `currency`, `reference`, `payment_date`, `quote`, `notes` | creates a manual payment record attributed to the staff user and its first payment-history row |
+| `update_member_data` | `member_type`, `hunting_licence_number`, `licence_valid_until`, `insurance_valid_until` | updates the staff-verified data used by the eligibility check (members cannot change it after approval) |
 
-Both return `302` back to the detail page on success and `200` with form errors otherwise.
+All return `302` back to the detail page on success and `200` with form errors otherwise.
 Payment `status` values: `pending`, `paid`, `overdue`, `cancelled`. There is **no live payment provider**.
 
 ### 5.4 `POST /membership/backoffice/payments/<payment_id>/status/`
 
 Changes the status of an existing payment (`status` = one of the four values). Only `POST` is accepted (`GET` gives `405`).
-Setting `paid` fills an empty payment date. Always `302` to the member's detail page; an invalid status value does not change
-anything and shows the message "Invalid payment status selected." Unknown payment id: `404`.
+Setting `paid` fills an empty payment date. Each real change appends a row to the payment status history (old → new
+status, staff user, time); posting the current status again changes nothing and writes no row. Always `302` to the
+member's detail page; an invalid status value does not change anything and shows the message "Invalid payment status
+selected." Unknown payment id: `404`.
 
 ### 5.5 `GET /membership/backoffice/export-csv/`
 

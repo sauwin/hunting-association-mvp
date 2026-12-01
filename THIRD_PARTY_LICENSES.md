@@ -69,12 +69,12 @@ pulled from public registries by `docker compose up --build`; the project does n
   installed from PyPI, which the licence permits. If the project is ever redistributed with this library bundled, keep
   its licence file and allow replacing the library.
 - **Declared but unused packages.** A search of the repository found no `import dotenv` and no pytest configuration or
-  `conftest.py`; the 54 automated tests run with `python manage.py test` (see [`docs/test-report.md`](docs/test-report.md)).
+  `conftest.py`; the automated tests (63 on 2026-12-01) run with `python manage.py test` (see [`docs/test-report.md`](docs/test-report.md)).
   `python-dotenv`, `pytest` and `pytest-django` (and the four packages they pull in) are therefore installed but not
   needed today. Removing them from `requirements.txt` would shrink the image and this list; they are kept here because
   they are currently declared.
 - **Packages not in `requirements.txt`.** `coverage.py` (Apache-2.0) was used once during the AI-assisted documentation
-  work to measure the 94 % coverage quoted in the test report; it is not a project dependency. Pillow is not used.
+  work to measure the coverage quoted in the test report (94 % on 2026-11-27, 95 % on 2026-12-01); it is not a project dependency. Pillow is not used.
 - **Licence texts.** Each installed package carries its full licence text in its `*.dist-info/licenses` folder. Inside the
   running container the files can be listed with
   `docker compose exec web sh -c "ls /usr/local/lib/python3.12/site-packages/*.dist-info/licenses"`.

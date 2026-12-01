@@ -56,6 +56,11 @@ fee, add-on, discount and the **indicative** total. Nothing is saved at this poi
 
 The application asks only for what the MVP uses; nothing else about you is collected.
 
+You can send the form again to correct your details. While you are an **Applicant** you can change everything. After the
+secretariat has approved you, the **category, hunting licence number and the licence and insurance dates are locked**
+(shown greyed out): the secretariat checked them, and the eligibility check relies on them. Ask the secretariat to
+change them. Your name, phone and address stay editable.
+
 ### A4. Understand "My membership"
 
 | Block | Meaning |
@@ -118,13 +123,21 @@ members per page: member ID, name and account, category, status, valid-until dat
 
 1. Open the applicant with *Manage*.
 2. In **Approve / Update Lifecycle Status** choose *Active*, enter *Valid from* and *Valid until* and a short audit note
-   (for example "Approved after document check"), then press *Save Status & Validity Dates*.
+   (for example "Approved after document check"), then press *Save Status & Validity Dates*. *Active* is refused without
+   a *Valid until* date or with a date in the past (use *Expired* for a membership that has ended).
 3. The system assigns the member number (`HA-<year>-<number>`) the first time a member becomes active and adds a line to
    the status history with your name and note.
 
 Use the same form to set a member to *Expired* or *Suspended*. Check the dates: *Valid until* must not be earlier than
 *Valid from*. Membership counts as active for the eligibility check only while the status is *Active* and today lies
 between the two dates.
+
+### B2a. Correct verified membership data
+
+After approval, members can no longer change their category, hunting licence number or licence and insurance dates
+themselves. When a member sends you a renewed licence or insurance, open the member with *Manage* and update the
+**Verified Membership Data** form, then press *Save Verified Data*. A licence date needs a licence number. These values
+feed the eligibility check used by the public site.
 
 ### B3. Record payments (manual only)
 
@@ -133,9 +146,12 @@ The portal does not take payments; the secretariat records what arrived on the b
 1. On the member's page fill in the payment form: status (*Pending*, *Paid*, *Overdue* or *Cancelled*), amount, currency,
    reference, optionally the quote it settles, the payment date and a note. The amount must be greater than zero and is
    pre-filled with the latest quote total.
-2. Save. The row appears in the **Payment Audit Trail** with your username in *Recorded By*.
+2. Save. The row appears under **Payments** with your username in *Recorded By*, and a first entry ("none → pending",
+   for example) appears in the **Payment Status History**.
 3. To change a payment later, pick the new status in the row and press its update button. Switching to *Paid* fills in
-   today's date if none is set.
+   today's date if none is set. Every change adds a line to the **Payment Status History** (date, payment, old → new
+   status, who); choosing the status the payment already has changes nothing. History lines cannot be edited, also not
+   in the Django admin, and status changes made in the admin are recorded there too.
 
 ### B4. Add a member by hand and export the list
 
